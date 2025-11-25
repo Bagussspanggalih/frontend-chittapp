@@ -8,9 +8,9 @@ export const lstmService = {
     try {
       const now = new Date();
       const timestamp = now.getFullYear() + '-' +
-        String(now.getMonth() + 1).padStart(2, '0') + '-' +
+        String(now. getMonth() + 1).padStart(2, '0') + '-' +
         String(now.getDate()).padStart(2, '0') + 'T' +
-        String(now.getHours()).padStart(2, '0') + ':' +
+        String(now. getHours()).padStart(2, '0') + ':' +
         String(now.getMinutes()).padStart(2, '0') + ':' +
         String(now.getSeconds()).padStart(2, '0');
 
@@ -21,7 +21,7 @@ export const lstmService = {
           data_point: {
             timestamp: timestamp,
             heart_rate: parseFloat(heartRate),
-            respiratory_rate: parseFloat(respiratoryRate)
+            respiration_rate: parseFloat(respiratoryRate)
           }
         },
         {
@@ -32,7 +32,7 @@ export const lstmService = {
 
       return response.data;
     } catch (error) {
-      console.error('❌ Error adding data point:', error.response?.data || error.message);
+      console. error('❌ Error adding data point:', error. response?.data || error.message);
       throw error;
     }
   },
@@ -47,30 +47,31 @@ export const lstmService = {
 
       return response.data;
     } catch (error) {
-      console.error('❌ Error getting buffer status:', error.message);
+      console.error('❌ Error getting buffer status:', error. message);
       throw error;
     }
   },
 
-  // Add multiple data points with delay
+  // Add multiple data points with delay - ✅ FIXED to capture predictions
   async addMultipleDataPoints(userId, hrValues, respValues) {
     try {
       console.log(`📤 Adding ${hrValues.length} data points to buffer...`);
 
       const now = Date.now();
       let successCount = 0;
+      let capturedPrediction = null;  // ✅ NEW: Store prediction here
 
       // Add points one by one with delays
       for (let i = 0; i < hrValues.length; i++) {
         // Calculate timestamp - going back in time from now
-        const pointTime = new Date(now - (hrValues.length - i - 1) * 1000);
+        const pointTime = new Date(now - (hrValues. length - i - 1) * 1000);
         
         // Format timestamp as YYYY-MM-DDTHH:MM:SS
         const year = pointTime.getFullYear();
         const month = String(pointTime.getMonth() + 1).padStart(2, '0');
         const date = String(pointTime.getDate()).padStart(2, '0');
         const hours = String(pointTime.getHours()).padStart(2, '0');
-        const minutes = String(pointTime.getMinutes()).padStart(2, '0');
+        const minutes = String(pointTime.getMinutes()). padStart(2, '0');
         const seconds = String(pointTime.getSeconds()).padStart(2, '0');
         const timestamp = `${year}-${month}-${date}T${hours}:${minutes}:${seconds}`;
 
@@ -82,7 +83,7 @@ export const lstmService = {
               data_point: {
                 timestamp: timestamp,
                 heart_rate: parseFloat(hrValues[i]),
-                respiratory_rate: parseFloat(respValues[i])
+                respiration_rate: parseFloat(respValues[i])
               }
             },
             {
@@ -92,6 +93,13 @@ export const lstmService = {
           );
           
           successCount++;
+
+          // ✅ NEW: Capture prediction if buffer became ready
+          if (response.data.status === 'PREDICTED') {
+            console.log('✅ Got prediction during buffer add:', response.data);
+            capturedPrediction = response. data;
+            // Don't break - continue adding remaining points
+          }
           
           // Small delay between requests
           if (i < hrValues.length - 1) {
@@ -101,100 +109,129 @@ export const lstmService = {
           console.warn(`⚠️ Error adding point ${i + 1}:`, err.response?.status, err.message);
           
           if (err.response?.status === 422) {
-            console.error('❌ Invalid data format. Skipping remaining points.');
+            console.error('❌ Invalid data format.  Skipping remaining points.');
             break;
           }
         }
       }
 
-      console.log(`✅ Successfully added ${successCount}/${hrValues.length} data points`);
+      console. log(`✅ Successfully added ${successCount}/${hrValues.length} data points`);
 
-      // Get final buffer status
+      // ✅ NEW: Return prediction if we got one, otherwise return buffer status
+      if (capturedPrediction) {
+        console.log('📊 Returning captured prediction from buffer');
+        return capturedPrediction;
+      }
+
+      // Otherwise get final buffer status
       const status = await this.getBufferStatus(userId);
       return status;
     } catch (error) {
-      console.error('❌ Error adding multiple data points:', error.message);
+      console.error('❌ Error adding multiple data points:', error. message);
       throw error;
     }
   },
 
-  // Get prediction - Try multiple endpoints
-  async predict(userId) {
+  // Simplified predict method - uses /buffer/add endpoint
+  async predict(userId, heartRate, respiratoryRate) {
     try {
-      console.log('🤖 Requesting stress prediction...');
+      console.log('🤖 Requesting stress prediction via buffer add...');
 
-      // Try different prediction endpoints
-      const endpoints = [
-        { url: `${LSTM_API_URL}/stress/predict/${userId}`, method: 'GET', name: 'GET /stress/predict/{userId}' },
-        { url: `${LSTM_API_URL}/predict/stress/${userId}`, method: 'GET', name: 'GET /predict/stress/{userId}' },
-        { url: `${LSTM_API_URL}/get_prediction/${userId}`, method: 'GET', name: 'GET /get_prediction/{userId}' },
-        { url: `${LSTM_API_URL}/stress`, method: 'POST', name: 'POST /stress', body: { user_id: userId } },
-        { url: `${LSTM_API_URL}/predict`, method: 'POST', name: 'POST /predict', body: { user_id: userId } },
-      ];
+      const now = new Date();
+      const timestamp = now.getFullYear() + '-' +
+        String(now.getMonth() + 1).padStart(2, '0') + '-' +
+        String(now.getDate()).padStart(2, '0') + 'T' +
+        String(now.getHours()).padStart(2, '0') + ':' +
+        String(now.getMinutes()).padStart(2, '0') + ':' +
+        String(now.getSeconds()).padStart(2, '0');
 
-      let lastError = null;
-
-      for (const endpoint of endpoints) {
-        try {
-          console.log(`   Trying ${endpoint.name}...`);
-          
-          let response;
-          if (endpoint.method === 'GET') {
-            response = await axios.get(endpoint.url, { timeout: 10000 });
-          } else {
-            response = await axios.post(endpoint.url, endpoint.body, {
-              headers: { 'Content-Type': 'application/json' },
-              timeout: 10000
-            });
+      const response = await axios.post(
+        `${LSTM_API_URL}/buffer/add`,
+        {
+          user_id: userId,
+          data_point: {
+            timestamp: timestamp,
+            heart_rate: parseFloat(heartRate),
+            respiration_rate: parseFloat(respiratoryRate)
           }
-
-          const data = response.data;
-          console.log(`✅ Got response from ${endpoint.name}:`, JSON.stringify(data, null, 2));
-
-          // Extract prediction data
-          const stressProb = data.stress_probability || 
-                            data.stressProbability || 
-                            data.prediction_probability ||
-                            data.stress_prob ||
-                            0;
-          
-          const confidence = data.confidence || 
-                            data.model_confidence ||
-                            data.confidence_score ||
-                            0;
-
-          const prediction = data.prediction || 
-                            data.predicted_label ||
-                            data.stress_level ||
-                            'Unknown';
-
-          return {
-            status: data.status || 'PREDICTED',
-            prediction: prediction,
-            stress_probability: stressProb,
-            confidence: confidence
-          };
-        } catch (err) {
-          lastError = err;
-          const statusCode = err.response?.status;
-          if (statusCode === 404) {
-            console.log(`   ℹ️ Endpoint not found (404)`);
-          } else if (statusCode === 405) {
-            console.log(`   ℹ️ Method not allowed (405)`);
-          } else {
-            console.log(`   ⚠️ Request failed:`, err.message);
-          }
-          // Continue to next endpoint
-          continue;
+        },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 10000
         }
-      }
+      );
 
-      // If all endpoints failed, throw error
-      console.error('❌ All prediction endpoints failed');
-      throw lastError || new Error('No prediction endpoint available');
+      const data = response.data;
+      
+      if (data.status === 'PREDICTED') {
+        console.log('✅ Got prediction:', data);
+        return {
+          status: 'SUCCESS',
+          prediction: data.prediction,
+          stress_probability: data.stress_probability,
+          confidence: data.confidence,
+          message: data.message
+        };
+      } else if (data.status === 'BUFFERING') {
+        console.log('⏳ Still buffering:', data. message);
+        return {
+          status: 'BUFFERING',
+          message: data.message,
+          progress: data.message
+        };
+      } else {
+        console.warn('⚠️ Unexpected status:', data. status);
+        return data;
+      }
 
     } catch (error) {
       console.error('❌ Error getting prediction:', error.message);
+      throw error;
+    }
+  },
+
+  // Clear user's buffer (optional cleanup)
+  async clearBuffer(userId) {
+    try {
+      const response = await axios.delete(
+        `${LSTM_API_URL}/buffer/clear/${userId}`,
+        { timeout: 10000 }
+      );
+
+      console.log('✅ Buffer cleared for user:', userId);
+      return response.data;
+    } catch (error) {
+      console.error('❌ Error clearing buffer:', error. message);
+      throw error;
+    }
+  },
+
+  // Get model info (optional - to check what model is running)
+  async getModelInfo() {
+    try {
+      const response = await axios.get(
+        `${LSTM_API_URL}/model/info`,
+        { timeout: 10000 }
+      );
+
+      return response.data;
+    } catch (error) {
+      console.error('❌ Error getting model info:', error.message);
+      throw error;
+    }
+  },
+
+  // Health check
+  async healthCheck() {
+    try {
+      const response = await axios.get(
+        `${LSTM_API_URL}/health`,
+        { timeout: 5000 }
+      );
+
+      return response.data;
+    } catch (error) {
+      console.error('❌ Health check failed:', error.message);
       throw error;
     }
   }
